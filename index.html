@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TT Release Auditor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #05070c; }
+  #root { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+  * { box-sizing: border-box; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div style="color:#7b849f;font-family:-apple-system,system-ui,sans-serif;text-align:center;padding:80px 20px;">
+    Memuat TT Release Auditor…
+  </div>
+</div>
+<script type="text/babel" data-presets="react">
+/* ---------------------------------------------------------------
+   Minimal inline-SVG icon set (stand-ins for lucide-react)
+--------------------------------------------------------------- */
+const { useState, useMemo, useCallback, useRef } = React;
+
+function Icon({ size = 14, children, style }) {
+  return (
+    <svg
+      width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      style={{ display: "inline-block", verticalAlign: "middle", ...style }}
+    >
+      {children}
+    </svg>
+  );
+}
+const Upload = (p) => <Icon {...p}><path d="M12 3v12" /><path d="m7 8 5-5 5 5" /><path d="M5 21h14" /></Icon>;
+const Search = (p) => <Icon {...p}><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></Icon>;
+const Download = (p) => <Icon {...p}><path d="M12 3v12" /><path d="m7 12 5 5 5-5" /><path d="M5 21h14" /></Icon>;
+const ChevronDown = (p) => <Icon {...p}><path d="m6 9 6 6 6-6" /></Icon>;
+const ChevronRight = (p) => <Icon {...p}><path d="m9 6 6 6-6 6" /></Icon>;
+const Check = (p) => <Icon {...p}><path d="M20 6 9 17l-5-5" /></Icon>;
+const AlertTriangle = (p) => <Icon {...p}><path d="m21.7 18-8.6-15a2 2 0 0 0-3.5 0l-8.6 15A2 2 0 0 0 2.8 21h18.4a2 2 0 0 0 1.8-3Z" /><path d="M12 9v4" /><path d="M12 17h.01" /></Icon>;
+const XCircle = (p) => <Icon {...p}><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></Icon>;
+const HelpCircle = (p) => <Icon {...p}><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 2-3 4" /><path d="M12 17h.01" /></Icon>;
+const RefreshCw = (p) => <Icon {...p}><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 16h5v5" /></Icon>;
+const FileSpreadsheet = (p) => <Icon {...p}><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z" /><path d="M14 2v6h6" /><path d="M8 13h8" /><path d="M8 17h8" /></Icon>;
+const Radio = (p) => <Icon {...p}><circle cx="12" cy="12" r="2" /><path d="M4.93 19.07a10 10 0 0 1 0-14.14" /><path d="M7.76 16.24a6 6 0 0 1 0-8.48" /><path d="M16.24 7.76a6 6 0 0 1 0 8.48" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></Icon>;
+const Settings2 = (p) => <Icon {...p}><path d="M20 7h-9" /><path d="M14 17H5" /><circle cx="17" cy="17" r="3" /><circle cx="7" cy="7" r="3" /></Icon>;
+
+
+/* ---------------------------------------------------------------
+   Parsing helpers
+--------------------------------------------------------------- */
+
+function excelSerialToDate(n) {
+  const epoch = Date.UTC(1899, 11, 30);
+  return new Date(epoch + n * 86400000);
+}
+
+function parseAlarmDate(val) {
+  if (val instanceof Date && !isNaN(val)) return val;
+  if (typeof val === "number") return excelSerialToDate(val);
+  if (typeof val === "string") {
+    const s = val.trim();
+    let m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (m) {
+      return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], m[6] ? +m[6] : 0);
+    }
+    m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})[ T](\d{1,2}):(\d{2})/);
+    if (m) return new Date(+m[3], +m[1] - 1, +m[2], +m[4], +m[5]);
+    const d = new Date(s);
+    if (!isNaN(d)) return d;
+  }
+  return null;
+}
+
+const RELEASE_RE =
+  /(\d{1,2})[\/\-]\s?(\d{1,2})[\/\-]\s?(\d{2,4})[^\d]{1,6}(\d{1,2})[:;. ](\d{2})[^a-zA-Z]{0,5}t{1,2}\s*release/i;
+
+function extractTTRelease(text) {
+  if (!text) return null;
+  const cleaned = String(text).replace(/\u200e/g, "").replace(/\xa0/g, " ");
+  const lines = cleaned.split("\n");
+  for (const line of lines) {
+    if (/release/i.test(line)) {
+      const m = line.match(RELEASE_RE);
+      if (m) {
+        let [, p1, p2, y, hh, mm] = m;
+        p1 = +p1; p2 = +p2; y = +y; hh = +hh; mm = +mm;
+        if (y < 100) y += 2000;
+        return { p1, p2, y, hh, mm, raw: line.trim() };
+      }
+    }
+  }
+  // line contained "release" but we couldn't parse a timestamp
+  for (const line of lines) {
+    if (/release/i.test(line)) return { unparsed: true, raw: line.trim() };
+  }
+  return null;
+}
+
+function evaluateRow(alarmDate, extracted) {
+  if (!alarmDate) return { status: "no_alarm" };
+  if (!extracted) return { status: "no_data" };
+  if (extracted.unparsed) return { status: "unparsed", raw: extracted.raw };
+
+  const { p1, p2, y, hh, mm, raw } = extracted;
+  const dm = alarmDate.getMonth() + 1, dd = alarmDate.getDate(), dy = alarmDate.getFullYear();
+  const ddmmOk = p2 === dm && p1 === dd && y === dy; // dominant format
+  const mmddOk = p1 === dm && p2 === dd && y === dy; // fallback interpretation
+  if (!ddmmOk && !mmddOk) {
+    return { status: "date_mismatch", raw, extractedDate: `${String(p1).padStart(2,"0")}/${String(p2).padStart(2,"0")}/${y}`, extractedTime: `${String(hh).padStart(2,"0")}:${String(mm).padStart(2,"0")}` };
+  }
+  const ah = alarmDate.getHours(), am = alarmDate.getMinutes();
+  if (hh === ah && mm === am) {
+    return { status: "match", raw, extractedTime: `${String(hh).padStart(2,"0")}:${String(mm).padStart(2,"0")}` };
+  }
+  const t1 = ah * 60 + am, t2 = hh * 60 + mm;
+  let diff = Math.abs(t1 - t2);
+  diff = Math.min(diff, 1440 - diff);
+  return { status: "time_mismatch", offset: diff, raw, extractedTime: `${String(hh).padStart(2,"0")}:${String(mm).padStart(2,"0")}` };
+}
+
+function fmtDate(d) {
+  if (!d) return "—";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/* ---------------------------------------------------------------
+   Material recap — parses material usage lines out of the
+   Reporting (CIR log) text for each ticket
+--------------------------------------------------------------- */
+const MATERIAL_DEFS = [
+  { key: "pigtail",         label: "Pigtail",                        unit: "",       re: /pigtail[^\d\n]{0,15}?(\d+(?:[.,]\d+)?)/i },
+  { key: "patchcord",       label: "Patchcord",                      unit: "",       re: /patch\s*cord[^\d\n]{0,15}?(\d+(?:[.,]\d+)?)/i },
+  { key: "splitter_12",     label: "Splitter 1:2",                   unit: "",       re: /splitter\s*1\s*[:\/]\s*2\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "splitter_14",     label: "Splitter 1:4",                   unit: "",       re: /splitter\s*1\s*[:\/]\s*4\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "splitter_18",     label: "Splitter 1:8",                   unit: "",       re: /splitter\s*1\s*[:\/]\s*8\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "splitter_116",    label: "Splitter 1:16",                  unit: "",       re: /splitter\s*1\s*[:\/]\s*16\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "kfo_2c",          label: "KFO 2C",                         unit: "meter",  re: /kfo\s*2\s*c\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "kfo_12c",         label: "KFO 12C",                        unit: "meter",  re: /kfo\s*12\s*c\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "kfo_24c",         label: "KFO 24C",                        unit: "meter",  re: /kfo\s*24\s*c\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "kfo_48c",         label: "KFO 48C",                        unit: "meter",  re: /kfo\s*48\s*c\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "kfo_96c",         label: "KFO 96C",                        unit: "meter",  re: /kfo\s*96\s*c\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "dpfo",            label: "DPFO",                           unit: "",       re: /dpfo[^\d\n]{0,15}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_12_dome",      label: "JB Closure 12C Dome",            unit: "unit",   re: /jb\s*closure\s*12\s*c\s*dome[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_24_dome",      label: "JB Closure 24C Dome",            unit: "unit",   re: /jb\s*closure\s*24\s*c\s*dome[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_48_dome",      label: "JB Closure 48C Dome",            unit: "unit",   re: /jb\s*closure\s*48\s*c\s*dome[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_96_dome",      label: "JB Closure 96C Dome",            unit: "unit",   re: /jb\s*closure\s*96\s*c\s*dome[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_144_dome",     label: "JB Closure 144C Dome",           unit: "unit",   re: /jb\s*closure\s*144\s*c\s*dome[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_12_inline",    label: "JB Closure 12C Inline",          unit: "unit",   re: /jb\s*closure\s*12\s*c\s*(?:inline|inlane)[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_24_inline",    label: "JB Closure 24C Inline",          unit: "unit",   re: /jb\s*closure\s*24\s*c\s*(?:inline|inlane)[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_48_inline",    label: "JB Closure 48C Inline",          unit: "unit",   re: /jb\s*closure\s*48\s*c\s*(?:inline|inlane)[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_96_inline",    label: "JB Closure 96C Inline",          unit: "unit",   re: /jb\s*closure\s*96\s*c\s*(?:inline|inlane)[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "jb_144_inline",   label: "JB Closure 144C Inline",         unit: "unit",   re: /jb\s*closure\s*144\s*c\s*(?:inline|inlane)[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "fixing_slack",    label: "Fixing Slack",                   unit: "",       re: /fixing\s*slack[^\d\n]{0,15}?(\d+(?:[.,]\d+)?)/i },
+  { key: "kaset_jb",        label: "Kaset JB",                       unit: "",       re: /kaset\s*jb[^\d\n]{0,15}?(\d+(?:[.,]\d+)?)/i },
+  { key: "terminasi_roset", label: "Terminasi Roset",                unit: "unit",   re: /terminasi\s*roset[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "tiang_7",         label: "Tiang 7",                        unit: "batang", re: /tiang\s*7\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "tiang_9",         label: "Tiang 9",                        unit: "batang", re: /tiang\s*9\b[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "subduct",         label: "Subduct",                        unit: "",       re: /subduct[^\d\n]{0,15}?(\d+(?:[.,]\d+)?)/i },
+  { key: "handhole_40",     label: "Handhole 40x40",                 unit: "",       re: /handhole\s*40\s*x\s*40[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "handhole_60",     label: "Handhole 60x60",                 unit: "",       re: /handhole\s*60\s*x\s*60[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "handhole_80",     label: "Handhole 80x80",                 unit: "",       re: /handhole\s*80\s*x\s*80[^\d\n]{0,20}?(\d+(?:[.,]\d+)?)/i },
+  { key: "aksesoris_tiang", label: "Aksesoris Pada Tiang",           unit: "",       re: /aksesoris\s*(?:pada\s*)?tiang[^\d\n]{0,25}?(\d+(?:[.,]\d+)?)/i },
+  { key: "material_bantu",  label: "Material Bantu",                 unit: "",       re: /material\s*bantu[^\d\n]{0,25}?(\d+(?:[.,]\d+)?)/i },
+];
+
+function extractMaterials(text) {
+  const out = {};
+  if (!text) return out;
+  const cleaned = String(text).replace(/\u200e/g, "").replace(/\xa0/g, " ");
+  for (const def of MATERIAL_DEFS) {
+    const m = cleaned.match(def.re);
+    if (m) {
+      const n = parseFloat(m[1].replace(",", "."));
+      if (!isNaN(n)) out[def.key] = n;
+    }
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------
+   Per-ticket material recap parsed directly from the free-text
+   "matrial:"/"material:" (FS) and "matrial tim:"/"material tim:"
+   (team-used consumables) blocks inside the Reporting column.
+   This is what actually reflects real usage per Incident Ticket,
+   since the Material_Usage sheet (when present) is often just a
+   generic bulk line like "Material bantu: 1".
+--------------------------------------------------------------- */
+const MATERIAL_TYPO_FIXES = [
+  [/\bneww\b/gi, "new"],
+  [/\bspliter\b/gi, "splitter"],
+  [/\bmatrial\b/gi, "material"],
+  [/\bsolasi\b/gi, "isolasi"],
+  [/\bkabel\s*tis\b/gi, "kabel ties"],
+  [/\bprotec\b/gi, "protect"],
+  [/\bprotek\b/gi, "protect"],
+  [/\bterpkai\b/gi, "terpakai"],
+  [/\btissue?\b/gi, "tisu"],
+  [/\btisue\b/gi, "tisu"],
+  [/\bpics\b/gi, "pcs"],
+  [/\bpic\b/gi, "pcs"],
+];
+
+function fixMaterialTypos(s) {
+  let out = s;
+  for (const [re, rep] of MATERIAL_TYPO_FIXES) out = out.replace(re, rep);
+  return out;
+}
+
+function stripLineDecoration(line) {
+  return line
+    .replace(/[\u200e\u200f]/g, "")
+    .trim()
+    .replace(/^[=\-*_~•\s]+/, "")
+    .replace(/[=\-*_~•\s]+$/, "");
+}
+
+const MATERIAL_LINE_RE = /^mat(e)?rial\b(.*)$/i;
+
+function parseMaterialHeaderRemainder(rem) {
+  let s = fixMaterialTypos(rem.trim());
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const before = s;
+    s = s.replace(/^[\s:\-*_]+/, "");
+    s = s.replace(/^(yg\s+)?terpakai\b/i, "");
+    s = s.replace(/^tim\b/i, "");
+    s = s.replace(/^fs\b/i, "");
+    s = s.trim();
+    if (s !== before) changed = true;
+  }
+  return s.replace(/[*_\s]+$/, "").trim();
+}
+
+function cleanMaterialItemName(raw) {
+  let s = fixMaterialTypos(raw).trim().replace(/[:\-–]\s*$/, "").trim();
+  s = s.replace(/\bsecukupnya\b/gi, "").trim();
+  s = s.replace(/\s{2,}/g, " ").trim();
+  return s;
+}
+
+function parseFreeTextMaterialLine(line) {
+  let s = fixMaterialTypos(line.trim());
+  s = s.replace(/^[-•*]\s*/, "");
+  if (!s) return null;
+
+  // a trailing ratio like "1:8" or "1/16" is part of the name (splitter type), not a quantity
+  if (/(\d+)\s*[:\/]\s*(\d+)\s*$/.test(s)) {
+    return { name: cleanMaterialItemName(s), qty: 1, satuan: "" };
+  }
+
+  const qtyTail = s.match(/^(.*?)[\s:,\-]*([0-9]+(?:[.,][0-9]+)?)\s*(pcs?|pics?|unit|unt|meter|mtr|m|set|btg|batang|buah|bh)?\.?\s*$/i);
+  if (qtyTail && qtyTail[1].trim()) {
+    const name = cleanMaterialItemName(qtyTail[1]);
+    const qty = parseFloat(qtyTail[2].replace(",", "."));
+    let satuan = (qtyTail[3] || "").toLowerCase();
+    if (satuan === "pic" || satuan === "pics") satuan = "pcs";
+    if (name && !isNaN(qty)) return { name, qty, satuan };
+  }
+
+  const usedMatch = s.match(/\b(terpakai|dipakai|digunakan|habis)\b/i);
+  if (usedMatch) {
+    const name = cleanMaterialItemName(s.replace(usedMatch[0], "")) || cleanMaterialItemName(s);
+    return { name, qty: 1, satuan: "", note: "Terpakai" };
+  }
+
+  return { name: cleanMaterialItemName(s), qty: 1, satuan: "" };
+}
+
+function extractReportingMaterials(text) {
+  if (!text) return [];
+  const cleaned = String(text).replace(/\u200e/g, "").replace(/\xa0/g, " ");
+  const rawLines = cleaned.split("\n");
+  const items = [];
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const decorated = stripLineDecoration(rawLines[i]);
+    const m = decorated.match(MATERIAL_LINE_RE);
+    if (!m) continue;
+
+    const rem = parseMaterialHeaderRemainder(m[2] || "");
+    const headerLower = decorated.toLowerCase();
+    const source = headerLower.includes("tim") ? "tim" : headerLower.includes("fs") ? "fs" : headerLower.includes("terpakai") ? "terpakai" : "material";
+
+    const parseAndPush = (segment) => {
+      for (const piece of segment.split(",")) {
+        const item = parseFreeTextMaterialLine(piece);
+        if (item && item.name) items.push({ ...item, subtotal: 0, source });
+      }
+    };
+
+    if (rem) parseAndPush(rem);
+
+    for (let j = i + 1; j < rawLines.length; j++) {
+      const dline = stripLineDecoration(rawLines[j]);
+      if (dline === "") break;
+      if (MATERIAL_LINE_RE.test(dline)) break;
+      parseAndPush(dline);
+    }
+  }
+
+  if (items.length === 0) {
+    const legacy = extractMaterials(cleaned);
+    for (const [k, v] of Object.entries(legacy)) {
+      const def = MATERIAL_DEFS.find((d) => d.key === k);
+      items.push({ name: def ? def.label : k, qty: v, satuan: def ? def.unit : "", subtotal: 0, source: "legacy" });
+    }
+  }
+  return items;
+}
+
+function normalizeMaterialKey(s) {
+  return (s || "").toString().toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+const STATUS_META = {
+  match:          { label: "Match",          color: "var(--ok)",   icon: Check },
+  time_mismatch:  { label: "Time Mismatch",  color: "var(--warn)", icon: AlertTriangle },
+  date_mismatch:  { label: "Date Mismatch",  color: "var(--bad)",  icon: XCircle },
+  no_data:        { label: "No CIR Data",    color: "var(--mute)", icon: HelpCircle },
+  unparsed:       { label: "Unparsed",       color: "var(--mute)", icon: HelpCircle },
+  no_alarm:       { label: "No Alarm Date",  color: "var(--mute)", icon: HelpCircle },
+};
+
+const FILTERS = ["all", "match", "time_mismatch", "date_mismatch", "no_data"];
+const FILTER_LABEL = {
+  all: "All", match: "Match", time_mismatch: "Time Mismatch",
+  date_mismatch: "Date Mismatch", no_data: "No CIR Data",
+};
+
+/* ---------------------------------------------------------------
+   Header auto-detection
+--------------------------------------------------------------- */
+function findCol(headers, needles) {
+  const lower = headers.map((h) => (h || "").toString().toLowerCase());
+  for (const needle of needles) {
+    const idx = lower.findIndex((h) => h.includes(needle));
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+/* ---------------------------------------------------------------
+   Material_Usage / Material_Price_List sheet parsing — real
+   per-ticket material data, when the workbook has it (preferred
+   over guessing from the free-text Reporting column)
+--------------------------------------------------------------- */
+function normalizeSheetName(s) {
+  return (s || "").toString().toLowerCase().replace(/[^a-z]/g, "");
+}
+
+function parseMaterialSheets(wb) {
+  const empty = { hasMaterialSheet: false, catalog: [], usageMap: new Map() };
+  const usageSheetName = wb.SheetNames.find((n) => normalizeSheetName(n).includes("materialusage"));
+  if (!usageSheetName) return empty;
+
+  const usageData = XLSX.utils.sheet_to_json(wb.Sheets[usageSheetName], { header: 1, defval: "", raw: true });
+  if (!usageData.length) return empty;
+  const uHdr = usageData[0].map((h) => (h == null ? "" : String(h).toLowerCase()));
+  const uTicketIdx = findCol(uHdr, ["incident ticket"]);
+  const uNameIdx = findCol(uHdr, ["material name"]);
+  const uUnitIdx = findCol(uHdr, ["satuan", "unit"]);
+  const uQtyIdx = findCol(uHdr, ["quantity", "qty"]);
+  const uPriceIdx = findCol(uHdr, ["price per unit", "price"]);
+  const uSubtotalIdx = findCol(uHdr, ["subtotal", "sub total"]);
+
+  const usageMap = new Map();
+  if (uTicketIdx !== -1 && uNameIdx !== -1) {
+    for (let i = 1; i < usageData.length; i++) {
+      const row = usageData[i];
+      if (!row || !row[uTicketIdx]) continue;
+      const name = String(row[uNameIdx] || "").trim();
+      if (!name) continue;
+      const key = String(row[uTicketIdx]).trim();
+      const satuan = uUnitIdx !== -1 ? String(row[uUnitIdx] || "").trim() : "";
+      const qty = uQtyIdx !== -1 ? Number(row[uQtyIdx]) || 0 : 0;
+      const price = uPriceIdx !== -1 ? Number(row[uPriceIdx]) || 0 : 0;
+      const subtotal = uSubtotalIdx !== -1 ? Number(row[uSubtotalIdx]) || 0 : qty * price;
+      if (!usageMap.has(key)) usageMap.set(key, []);
+      usageMap.get(key).push({ name, satuan, qty, price, subtotal });
+    }
+  }
+
+  let catalog = [];
+  const priceSheetName = wb.SheetNames.find((n) => normalizeSheetName(n).includes("materialpricelist") || normalizeSheetName(n).includes("materialprice"));
+  if (priceSheetName) {
+    const priceData = XLSX.utils.sheet_to_json(wb.Sheets[priceSheetName], { header: 1, defval: "", raw: true });
+    if (priceData.length) {
+      const pHdr = priceData[0].map((h) => (h == null ? "" : String(h).toLowerCase()));
+      const pNameIdx = findCol(pHdr, ["material name"]);
+      const pUnitIdx = findCol(pHdr, ["satuan", "unit"]);
+      const pPriceIdx = findCol(pHdr, ["price"]);
+      if (pNameIdx !== -1) {
+        for (let i = 1; i < priceData.length; i++) {
+          const row = priceData[i];
+          if (!row || !row[pNameIdx]) continue;
+          catalog.push({
+            name: String(row[pNameIdx]).trim(),
+            satuan: pUnitIdx !== -1 ? String(row[pUnitIdx] || "").trim() : "",
+            price: pPriceIdx !== -1 ? Number(row[pPriceIdx]) || 0 : 0,
+          });
+        }
+      }
+    }
+  }
+  if (catalog.length === 0) {
+    const seen = new Set();
+    for (const list of usageMap.values()) {
+      for (const item of list) {
+        const key = item.name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          catalog.push({ name: item.name, satuan: item.satuan, price: item.price });
+        }
+      }
+    }
+  }
+
+  return { hasMaterialSheet: usageMap.size > 0, catalog, usageMap };
+}
+
+/* ---------------------------------------------------------------
+   Main component
+--------------------------------------------------------------- */
+function App() {
+  const [stage, setStage] = useState("upload"); // upload | loading | ready | error
+  const [error, setError] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [sheetNames, setSheetNames] = useState([]);
+  const [sheetName, setSheetName] = useState("");
+  const [workbook, setWorkbook] = useState(null);
+  const [headers, setHeaders] = useState([]);
+  const [alarmColIdx, setAlarmColIdx] = useState(-1);
+  const [reportColIdx, setReportColIdx] = useState(-1);
+  const [ticketColIdx, setTicketColIdx] = useState(-1);
+  const [cityColIdx, setCityColIdx] = useState(-1);
+  const [rows, setRows] = useState([]);
+  const [showMap, setShowMap] = useState(false);
+  const [hasMaterialSheet, setHasMaterialSheet] = useState(false);
+  const [materialCatalog, setMaterialCatalog] = useState([]);
+  const materialInfoRef = useRef({ hasMaterialSheet: false, catalog: [], usageMap: new Map() });
+
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState(null);
+  const [materialOpen, setMaterialOpen] = useState(false);
+  const pageSize = 30;
+  const fileInputRef = useRef(null);
+
+  const loadSheet = useCallback((wb, name, overrides = {}) => {
+    const ws = wb.Sheets[name];
+    const data = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+    if (!data.length) {
+      setError("Sheet ini kosong.");
+      setStage("error");
+      return;
+    }
+    const hdr = data[0].map((h) => (h == null ? "" : String(h)));
+    const aIdx = overrides.alarm ?? findCol(hdr, ["alarm date start", "alarm date", "arm date"]);
+    const rIdx = overrides.report ?? findCol(hdr, ["reporting"]);
+    const tIdx = overrides.ticket ?? findCol(hdr, ["incident ticket", "ticket"]);
+    const cIdx = overrides.city ?? findCol(hdr, ["city"]);
+
+    setHeaders(hdr);
+    setAlarmColIdx(aIdx);
+    setReportColIdx(rIdx);
+    setTicketColIdx(tIdx);
+    setCityColIdx(cIdx);
+
+    if (aIdx === -1 || rIdx === -1) {
+      setRows([]);
+      setStage("ready");
+      setShowMap(true);
+      return;
+    }
+    processRows(data, aIdx, rIdx, tIdx, cIdx);
+    setStage("ready");
+  }, []);
+
+  const processRows = (data, aIdx, rIdx, tIdx, cIdx) => {
+    const out = [];
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (!r || r.every((c) => c === "" || c == null)) continue;
+      const alarmRaw = r[aIdx];
+      const reportRaw = r[rIdx];
+      const alarmDate = parseAlarmDate(alarmRaw);
+      const extracted = extractTTRelease(reportRaw);
+      const evalRes = evaluateRow(alarmDate, extracted);
+      const ticketKey = tIdx !== -1 ? String(r[tIdx] || "").trim() : "";
+      const textMaterials = extractReportingMaterials(reportRaw);
+      let materialLines;
+      if (materialInfoRef.current.hasMaterialSheet) {
+        const sheetItems = materialInfoRef.current.usageMap.get(ticketKey) || [];
+        const sheetKeys = new Set(sheetItems.map((it) => normalizeMaterialKey(it.name)));
+        const extraTextItems = textMaterials.filter((it) => !sheetKeys.has(normalizeMaterialKey(it.name)));
+        materialLines = [...sheetItems, ...extraTextItems];
+      } else {
+        materialLines = textMaterials;
+      }
+      out.push({
+        rowNum: i + 1,
+        ticket: tIdx !== -1 ? r[tIdx] : "",
+        city: cIdx !== -1 ? r[cIdx] : "",
+        alarmDate,
+        reportRaw,
+        materialLines,
+        ...evalRes,
+      });
+    }
+    setRows(out);
+    setPage(0);
+  };
+
+  const handleFile = useCallback((file) => {
+    if (!file) return;
+    setFileName(file.name);
+    setStage("loading");
+    setError("");
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      setTimeout(() => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: "array", cellDates: true });
+          const names = wb.SheetNames;
+          const matInfo = parseMaterialSheets(wb);
+          materialInfoRef.current = matInfo;
+          setHasMaterialSheet(matInfo.hasMaterialSheet);
+          setMaterialCatalog(matInfo.catalog);
+          const preferred =
+            names.find((n) => n.toLowerCase() === "tickets") ||
+            names.find((n) => n.toLowerCase().includes("ticket")) ||
+            names[0];
+          setWorkbook(wb);
+          setSheetNames(names);
+          setSheetName(preferred);
+          loadSheet(wb, preferred);
+        } catch (err) {
+          setError("Gagal membaca file. Pastikan ini file .xlsx yang valid.");
+          setStage("error");
+        }
+      }, 50);
+    };
+    reader.onerror = () => {
+      setError("Gagal membaca file.");
+      setStage("error");
+    };
+    reader.readAsArrayBuffer(file);
+  }, [loadSheet]);
+
+  const onDrop = (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer.files?.[0];
+    if (f) handleFile(f);
+  };
+
+  const reanalyze = () => {
+    if (!workbook || !sheetName) return;
+    loadSheet(workbook, sheetName, {
+      alarm: alarmColIdx, report: reportColIdx, ticket: ticketColIdx, city: cityColIdx,
+    });
+  };
+
+  /* ---------------- derived data ---------------- */
+  const counts = useMemo(() => {
+    const c = { all: rows.length, match: 0, time_mismatch: 0, date_mismatch: 0, no_data: 0 };
+    for (const r of rows) {
+      if (r.status === "match") c.match++;
+      else if (r.status === "time_mismatch") c.time_mismatch++;
+      else if (r.status === "date_mismatch") c.date_mismatch++;
+      else c.no_data++;
+    }
+    return c;
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    let f = rows;
+    if (filter !== "all") {
+      if (filter === "no_data") {
+        f = f.filter((r) => !["match", "time_mismatch", "date_mismatch"].includes(r.status));
+      } else {
+        f = f.filter((r) => r.status === filter);
+      }
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      f = f.filter(
+        (r) =>
+          String(r.ticket).toLowerCase().includes(q) ||
+          String(r.city).toLowerCase().includes(q)
+      );
+    }
+    return f;
+  }, [rows, filter, search]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageRows = filtered.slice(page * pageSize, page * pageSize + pageSize);
+
+  const materialTotals = useMemo(() => {
+    const totals = new Map();
+    for (const r of filtered) {
+      if (!r.materialLines) continue;
+      for (const item of r.materialLines) {
+        const key = item.name.toLowerCase().trim();
+        if (!totals.has(key)) totals.set(key, { name: item.name, satuan: item.satuan, qty: 0, subtotal: 0 });
+        const t = totals.get(key);
+        t.qty += item.qty || 0;
+        t.subtotal += item.subtotal || 0;
+        if (!t.satuan && item.satuan) t.satuan = item.satuan;
+      }
+    }
+    return totals;
+  }, [filtered]);
+
+  const materialColumnDefs = hasMaterialSheet && materialCatalog.length
+    ? materialCatalog
+    : MATERIAL_DEFS.map((d) => ({ name: d.label, satuan: d.unit }));
+
+  const materialRows = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+    for (const col of materialColumnDefs) {
+      const key = col.name.toLowerCase().trim();
+      const t = materialTotals.get(key);
+      if (t && t.qty > 0) {
+        list.push({ key, name: col.name, satuan: col.satuan || t.satuan, qty: t.qty, subtotal: t.subtotal });
+        seen.add(key);
+      }
+    }
+    for (const [key, t] of materialTotals.entries()) {
+      if (!seen.has(key) && t.qty > 0) list.push({ key, ...t });
+    }
+    return list;
+  }, [materialTotals, materialColumnDefs]);
+
+  const materialGrandTotal = materialRows.reduce((sum, m) => sum + (m.subtotal || 0), 0);
+
+  const fmtQty = (n) => (Number.isInteger(n) ? n : n.toFixed(2).replace(/\.?0+$/, ""));
+  const fmtRupiah = (n) => "Rp" + Math.round(n || 0).toLocaleString("id-ID");
+
+  const findLineQty = (r, name) => {
+    const key = name.toLowerCase().trim();
+    const item = (r.materialLines || []).find((it) => it.name.toLowerCase().trim() === key);
+    return item ? item.qty : null;
+  };
+
+  const exportMaterialsCSV = () => {
+    const cols = hasMaterialSheet ? ["Material", "Total", "Satuan", "Total Harga (Rp)"] : ["Material", "Total", "Satuan"];
+    const lines = [cols.join(",")];
+    materialRows.forEach((m) => {
+      const vals = hasMaterialSheet
+        ? [`"${m.name}"`, fmtQty(m.qty), `"${m.satuan || "-"}"`, m.subtotal || 0]
+        : [`"${m.name}"`, fmtQty(m.qty), `"${m.satuan || "-"}"`];
+      lines.push(vals.join(","));
+    });
+    if (hasMaterialSheet) lines.push(`"TOTAL",,,${materialGrandTotal}`);
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `rekap-material-${filter}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportCSV = () => {
+    const cols = [
+      "Row", "Incident Ticket", "City", "Alarm Date & Time", "TT Release Extracted", "Status", "Offset (min)", "Raw CIR Line",
+      "Material (ringkasan)",
+      ...materialColumnDefs.map((m) => m.name + (m.satuan ? ` (${m.satuan})` : "")),
+      ...(hasMaterialSheet ? ["Total Harga Material (Rp)"] : []),
+    ];
+    const lines = [cols.join(",")];
+    filtered.forEach((r) => {
+      const totalHarga = (r.materialLines || []).reduce((s, it) => s + (it.subtotal || 0), 0);
+      const materialSummary = (r.materialLines || [])
+        .map((it) => `${it.name}: ${it.note || `${fmtQty(it.qty)}${it.satuan ? ` ${it.satuan}` : ""}`}`)
+        .join("; ");
+      const vals = [
+        r.rowNum,
+        r.ticket,
+        r.city,
+        fmtDate(r.alarmDate),
+        r.extractedDate ? `${r.extractedDate} ${r.extractedTime || ""}` : r.extractedTime || "",
+        STATUS_META[r.status]?.label || r.status,
+        r.offset ?? "",
+        (r.raw || "").replace(/"/g, '""'),
+        materialSummary,
+        ...materialColumnDefs.map((m) => {
+          const q = findLineQty(r, m.name);
+          return q != null ? fmtQty(q) : "";
+        }),
+        ...(hasMaterialSheet ? [totalHarga] : []),
+      ].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`);
+      lines.push(vals.join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `tt-release-audit-${filter}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const reset = () => {
+    setStage("upload");
+    setRows([]);
+    setFileName("");
+    setError("");
+    setShowMap(false);
+    setHasMaterialSheet(false);
+    setMaterialCatalog([]);
+    materialInfoRef.current = { hasMaterialSheet: false, catalog: [], usageMap: new Map() };
+  };
+
+  const total = rows.length || 1;
+  const barSegs = [
+    { key: "match", n: counts.match },
+    { key: "time_mismatch", n: counts.time_mismatch },
+    { key: "date_mismatch", n: counts.date_mismatch },
+    { key: "no_data", n: counts.no_data },
+  ];
+
+  return (
+    <div
+      className="tta-app"
+      style={{
+        "--bg": "#0a0f1a",
+        "--panel": "#11172a",
+        "--panel2": "#151d33",
+        "--border": "#232c47",
+        "--text": "#e7ebf5",
+        "--mute": "#7b849f",
+        "--ok": "#33d391",
+        "--warn": "#f2b53c",
+        "--bad": "#ff5f6b",
+        "--accent": "#43c9ff",
+      }}
+    >
+      <style>{`
+        .tta-app {
+          background: var(--bg);
+          color: var(--text);
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+          border-radius: 14px;
+          padding: 28px;
+          min-height: 520px;
+          position: relative;
+          overflow: hidden;
+        }
+        .tta-mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+
+        .tta-header {
+          display: flex; align-items: flex-start; justify-content: space-between;
+          margin-bottom: 22px; gap: 16px; flex-wrap: wrap;
+        }
+        .tta-title-row { display: flex; align-items: center; gap: 10px; }
+        .tta-pulse-dot {
+          width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
+          box-shadow: 0 0 0 0 rgba(67,201,255,0.6);
+          animation: tta-ping 2s ease-out infinite;
+          flex-shrink: 0;
+        }
+        @keyframes tta-ping {
+          0% { box-shadow: 0 0 0 0 rgba(67,201,255,0.55); }
+          70% { box-shadow: 0 0 0 9px rgba(67,201,255,0); }
+          100% { box-shadow: 0 0 0 0 rgba(67,201,255,0); }
+        }
+        .tta-eyebrow {
+          font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+          color: var(--accent); font-weight: 700; margin-bottom: 4px;
+        }
+        .tta-h1 { font-size: 22px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+        .tta-sub { color: var(--mute); font-size: 13.5px; margin-top: 6px; max-width: 560px; line-height: 1.5; }
+
+        /* upload zone */
+        .tta-drop {
+          border: 1.5px dashed var(--border);
+          border-radius: 12px;
+          padding: 56px 24px;
+          text-align: center;
+          background: var(--panel);
+          transition: border-color .15s, background .15s;
+          cursor: pointer;
+        }
+        .tta-drop:hover { border-color: var(--accent); background: var(--panel2); }
+        .tta-drop-icon {
+          width: 44px; height: 44px; border-radius: 10px; background: rgba(67,201,255,0.1);
+          display: flex; align-items: center; justify-content: center; margin: 0 auto 16px;
+          color: var(--accent);
+        }
+        .tta-drop-title { font-weight: 600; font-size: 15px; margin-bottom: 6px; }
+        .tta-drop-sub { color: var(--mute); font-size: 12.5px; }
+
+        .tta-btn {
+          display: inline-flex; align-items: center; gap: 6px;
+          background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+          padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+          cursor: pointer; transition: border-color .15s, background .15s;
+        }
+        .tta-btn:hover { border-color: var(--accent); }
+        .tta-btn.tta-primary { background: var(--accent); color: #06131c; border-color: var(--accent); }
+        .tta-btn.tta-primary:hover { filter: brightness(1.08); }
+        .tta-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .tta-loading { text-align: center; padding: 80px 20px; color: var(--mute); }
+        .tta-spinner {
+          width: 30px; height: 30px; border-radius: 50%;
+          border: 3px solid var(--border); border-top-color: var(--accent);
+          animation: tta-spin 0.8s linear infinite; margin: 0 auto 16px;
+        }
+        @keyframes tta-spin { to { transform: rotate(360deg); } }
+
+        .tta-error { color: var(--bad); background: rgba(255,95,107,0.08); border: 1px solid rgba(255,95,107,0.3); padding: 14px 16px; border-radius: 10px; font-size: 13.5px; }
+
+        /* summary bar */
+        .tta-summary { margin-bottom: 20px; }
+        .tta-summary-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
+        .tta-summary-file { font-size: 12.5px; color: var(--mute); display: flex; align-items: center; gap: 6px; }
+        .tta-segbar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--panel2); border: 1px solid var(--border); }
+        .tta-seg { height: 100%; transition: width .4s ease; }
+
+        .tta-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 14px; }
+        .tta-stat {
+          background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+          padding: 12px 14px; cursor: pointer; transition: border-color .15s, transform .1s;
+        }
+        .tta-stat:hover { border-color: var(--stat-color, var(--accent)); }
+        .tta-stat.active { border-color: var(--stat-color, var(--accent)); background: var(--panel2); }
+        .tta-stat-num { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .tta-stat-label { font-size: 11.5px; color: var(--mute); margin-top: 2px; display: flex; align-items: center; gap: 5px; }
+
+        /* controls */
+        .tta-controls { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; justify-content: space-between; }
+        .tta-search {
+          display: flex; align-items: center; gap: 8px; background: var(--panel);
+          border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; flex: 1; min-width: 180px; max-width: 320px;
+        }
+        .tta-search input {
+          background: transparent; border: none; outline: none; color: var(--text); font-size: 13px; width: 100%;
+        }
+        .tta-search input::placeholder { color: var(--mute); }
+        .tta-right-controls { display: flex; gap: 8px; align-items: center; }
+
+        /* table */
+        .tta-table-wrap { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
+        .tta-table { width: 100%; border-collapse: collapse; font-size: 12.8px; }
+        .tta-table thead th {
+          text-align: left; padding: 10px 12px; color: var(--mute); font-weight: 600;
+          font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+          border-bottom: 1px solid var(--border); background: var(--panel2); white-space: nowrap;
+        }
+        .tta-table tbody tr { border-bottom: 1px solid var(--border); cursor: pointer; }
+        .tta-table tbody tr:last-child { border-bottom: none; }
+        .tta-table tbody tr:hover { background: rgba(255,255,255,0.02); }
+        .tta-table td { padding: 9px 12px; vertical-align: top; }
+        .tta-badge {
+          display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 20px;
+          font-size: 11px; font-weight: 700; white-space: nowrap;
+        }
+        .tta-offset { color: var(--mute); font-size: 11.5px; }
+        .tta-material-cell { font-size: 11.5px; color: var(--text); max-width: 220px; }
+        .tta-detail-row td { background: var(--panel2); padding: 14px 16px; }
+        .tta-detail-line { font-size: 12px; line-height: 1.6; }
+        .tta-detail-raw {
+          margin-top: 8px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--border);
+          border-radius: 8px; font-size: 12px; color: var(--text); white-space: pre-wrap; word-break: break-word;
+        }
+        .tta-empty { text-align: center; padding: 48px 20px; color: var(--mute); font-size: 13px; }
+
+        .tta-pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 12.5px; color: var(--mute); }
+        .tta-page-btns { display: flex; gap: 6px; }
+        .tta-page-btn {
+          background: var(--panel); border: 1px solid var(--border); color: var(--text); width: 28px; height: 28px;
+          border-radius: 6px; cursor: pointer; font-size: 12px;
+        }
+        .tta-page-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+        .tta-mapbox {
+          background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px;
+        }
+        .tta-map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,1fr)); gap: 12px; margin-top: 10px; }
+        .tta-map-field label { font-size: 11px; color: var(--mute); display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
+        .tta-map-field select {
+          width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+          padding: 7px 8px; border-radius: 6px; font-size: 12.5px;
+        }
+        .tta-material-card {
+          background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+          padding: 14px 16px; margin-bottom: 14px; transition: background .15s ease;
+        }
+        .tta-material-card.is-closed { padding-bottom: 14px; }
+        .tta-material-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+        .tta-material-card.is-closed .tta-material-head { margin-bottom: 0; }
+        .tta-material-head-toggle { cursor: pointer; user-select: none; }
+        .tta-material-head-toggle:hover .tta-material-title { color: var(--text); }
+        .tta-material-title { font-size: 12.5px; color: var(--mute); display: flex; align-items: center; gap: 6px; font-weight: 600; transition: color .15s ease; }
+        .tta-material-count-badge {
+          background: var(--panel2); border: 1px solid var(--border); color: var(--mute);
+          font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 20px; margin-left: 2px;
+        }
+        .tta-material-empty { color: var(--mute); font-size: 12.5px; padding: 6px 0; }
+        .tta-material-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+        .tta-material-item {
+          background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+        }
+        .tta-material-num { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+        .tta-material-unit { font-size: 10.5px; font-weight: 600; color: var(--mute); }
+        .tta-material-label { font-size: 10.8px; color: var(--mute); margin-top: 2px; line-height: 1.3; }
+        .tta-material-price { font-size: 10.5px; color: var(--ok); margin-top: 4px; font-weight: 600; }
+        .tta-material-grand { text-align: right; font-size: 12.5px; color: var(--text); margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+        .tta-detail-materials { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .tta-material-chip {
+          background: var(--bg); border: 1px solid var(--border); border-radius: 20px;
+          padding: 4px 10px; font-size: 11.5px; color: var(--text);
+        }
+        .tta-warn-box {
+          display: flex; gap: 10px; align-items: flex-start; background: rgba(242,181,60,0.08);
+          border: 1px solid rgba(242,181,60,0.3); padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; font-size: 13px;
+        }
+      `}</style>
+
+      <div className="tta-header">
+        <div>
+          <div className="tta-eyebrow">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span className="tta-pulse-dot" /> NOC data audit
+            </span>
+          </div>
+          <div className="tta-title-row">
+            <h1 className="tta-h1">TT Release Auditor</h1>
+          </div>
+          <p className="tta-sub">
+            Membandingkan jam <strong>Alarm Date Start</strong> dengan jam <strong>TT Release</strong> yang tertulis di log CIR pada kolom Reporting — untuk menemukan tiket dengan tanggal/jam release yang tidak sinkron.
+          </p>
+        </div>
+        {stage === "ready" && (
+          <button className="tta-btn" onClick={reset}>
+            <RefreshCw size={14} /> File baru
+          </button>
+        )}
+      </div>
+
+      {stage === "upload" && (
+        <div
+          className="tta-drop"
+          onDrop={onDrop}
+          onDragOver={(e) => e.preventDefault()}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <div className="tta-drop-icon"><Upload size={20} /></div>
+          <div className="tta-drop-title">Upload file .xlsx</div>
+          <div className="tta-drop-sub">Drag & drop, atau klik untuk memilih file (mis. FS_Q3.xlsx)</div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            style={{ display: "none" }}
+            onChange={(e) => handleFile(e.target.files?.[0])}
+          />
+        </div>
+      )}
+
+      {stage === "loading" && (
+        <div className="tta-loading">
+          <div className="tta-spinner" />
+          Membaca &amp; menganalisis {fileName}…
+        </div>
+      )}
+
+      {stage === "error" && (
+        <div className="tta-error">
+          {error}
+          <div style={{ marginTop: 12 }}>
+            <button className="tta-btn" onClick={reset}>Coba lagi</button>
+          </div>
+        </div>
+      )}
+
+      {stage === "ready" && (
+        <>
+          {sheetNames.length > 1 && (
+            <div style={{ marginBottom: 14, display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--mute)" }}>
+              Sheet:
+              <select
+                value={sheetName}
+                onChange={(e) => { setSheetName(e.target.value); loadSheet(workbook, e.target.value); }}
+                style={{ background: "var(--panel)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 6, padding: "5px 8px", fontSize: 12.5 }}
+              >
+                {sheetNames.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+          )}
+
+          {(alarmColIdx === -1 || reportColIdx === -1) && (
+            <div className="tta-warn-box">
+              <AlertTriangle size={16} color="var(--warn)" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                Kolom "Alarm Date" dan/atau "Reporting" tidak terdeteksi otomatis di sheet ini. Pilih manual di bawah, lalu klik "Analisis".
+              </div>
+            </div>
+          )}
+
+          {showMap && (
+            <div className="tta-mapbox">
+              <button
+                className="tta-btn"
+                onClick={() => setShowMap(!showMap)}
+                style={{ marginBottom: 4 }}
+              >
+                <Settings2 size={14} /> Pemetaan kolom
+              </button>
+              <div className="tta-map-grid">
+                <div className="tta-map-field">
+                  <label>Alarm Date & Time *</label>
+                  <select value={alarmColIdx} onChange={(e) => setAlarmColIdx(+e.target.value)}>
+                    <option value={-1}>— pilih kolom —</option>
+                    {headers.map((h, i) => <option key={i} value={i}>{XLSX.utils.encode_col(i)}: {h || "(kosong)"}</option>)}
+                  </select>
+                </div>
+                <div className="tta-map-field">
+                  <label>Reporting (CIR log) *</label>
+                  <select value={reportColIdx} onChange={(e) => setReportColIdx(+e.target.value)}>
+                    <option value={-1}>— pilih kolom —</option>
+                    {headers.map((h, i) => <option key={i} value={i}>{XLSX.utils.encode_col(i)}: {h || "(kosong)"}</option>)}
+                  </select>
+                </div>
+                <div className="tta-map-field">
+                  <label>Incident Ticket (opsional)</label>
+                  <select value={ticketColIdx} onChange={(e) => setTicketColIdx(+e.target.value)}>
+                    <option value={-1}>— tidak ada —</option>
+                    {headers.map((h, i) => <option key={i} value={i}>{XLSX.utils.encode_col(i)}: {h || "(kosong)"}</option>)}
+                  </select>
+                </div>
+                <div className="tta-map-field">
+                  <label>City (opsional)</label>
+                  <select value={cityColIdx} onChange={(e) => setCityColIdx(+e.target.value)}>
+                    <option value={-1}>— tidak ada —</option>
+                    {headers.map((h, i) => <option key={i} value={i}>{XLSX.utils.encode_col(i)}: {h || "(kosong)"}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <button className="tta-btn tta-primary" onClick={reanalyze} disabled={alarmColIdx === -1 || reportColIdx === -1}>
+                  Analisis
+                </button>
+              </div>
+            </div>
+          )}
+
+          {rows.length > 0 && (
+            <>
+              <div className="tta-summary">
+                <div className="tta-summary-top">
+                  <div className="tta-summary-file">
+                    <FileSpreadsheet size={13} /> {fileName} · {sheetName} · {rows.length} tiket
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "var(--mute)" }}>
+                    {((counts.match / total) * 100).toFixed(1)}% sinkron
+                  </div>
+                </div>
+                <div className="tta-segbar">
+                  {barSegs.map((s) => (
+                    <div
+                      key={s.key}
+                      className="tta-seg"
+                      style={{
+                        width: `${(s.n / total) * 100}%`,
+                        background: STATUS_META[s.key]?.color || "var(--mute)",
+                      }}
+                      title={`${FILTER_LABEL[s.key]}: ${s.n}`}
+                    />
+                  ))}
+                </div>
+
+                <div className="tta-stats">
+                  <div
+                    className={`tta-stat ${filter === "all" ? "active" : ""}`}
+                    style={{ "--stat-color": "var(--accent)" }}
+                    onClick={() => { setFilter("all"); setPage(0); }}
+                  >
+                    <div className="tta-stat-num">{counts.all}</div>
+                    <div className="tta-stat-label"><Radio size={12} /> Total tiket</div>
+                  </div>
+                  {["match", "time_mismatch", "date_mismatch", "no_data"].map((k) => {
+                    const meta = STATUS_META[k];
+                    const Icon = meta.icon;
+                    return (
+                      <div
+                        key={k}
+                        className={`tta-stat ${filter === k ? "active" : ""}`}
+                        style={{ "--stat-color": meta.color }}
+                        onClick={() => { setFilter(k); setPage(0); }}
+                      >
+                        <div className="tta-stat-num" style={{ color: meta.color }}>{counts[k]}</div>
+                        <div className="tta-stat-label"><Icon size={12} /> {meta.label}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={`tta-material-card ${materialOpen ? "is-open" : "is-closed"}`}>
+                <div
+                  className="tta-material-head tta-material-head-toggle"
+                  onClick={() => setMaterialOpen((v) => !v)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setMaterialOpen((v) => !v); } }}
+                >
+                  <div className="tta-material-title">
+                    {materialOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <FileSpreadsheet size={13} /> Rekap Material {filter !== "all" || search.trim() ? "(sesuai filter)" : ""}
+                    {!hasMaterialSheet && rows.length > 0 && (
+                      <span style={{ color: "var(--warn)", fontWeight: 600 }}> · diperkirakan dari teks Reporting</span>
+                    )}
+                    {materialRows.length > 0 && (
+                      <span className="tta-material-count-badge">{materialRows.length} item</span>
+                    )}
+                  </div>
+                  <button
+                    className="tta-btn"
+                    onClick={(e) => { e.stopPropagation(); exportMaterialsCSV(); }}
+                    disabled={materialRows.length === 0}
+                  >
+                    <Download size={14} /> Export Rekap Material
+                  </button>
+                </div>
+                {materialOpen && (
+                  materialRows.length === 0 ? (
+                    <div className="tta-material-empty">
+                      {hasMaterialSheet
+                        ? "Tidak ada data material untuk tiket yang ditampilkan."
+                        : "Tidak ada data material yang terbaca dari kolom Reporting pada tiket yang ditampilkan."}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="tta-material-grid">
+                        {materialRows.map((m) => (
+                          <div className="tta-material-item" key={m.key}>
+                            <div className="tta-material-num">{fmtQty(m.qty)}{m.satuan ? <span className="tta-material-unit"> {m.satuan}</span> : null}</div>
+                            <div className="tta-material-label">{m.name}</div>
+                            {hasMaterialSheet && m.subtotal > 0 && (
+                              <div className="tta-material-price">{fmtRupiah(m.subtotal)}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {hasMaterialSheet && (
+                        <div className="tta-material-grand">
+                          Total harga material: <strong>{fmtRupiah(materialGrandTotal)}</strong>
+                        </div>
+                      )}
+                    </>
+                  )
+                )}
+              </div>
+
+              <div className="tta-controls">
+                <div className="tta-search">
+                  <Search size={14} color="var(--mute)" />
+                  <input
+                    placeholder="Cari nomor tiket atau kota…"
+                    value={search}
+                    onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+                  />
+                </div>
+                <div className="tta-right-controls">
+                  {filter !== "all" && (
+                    <button className="tta-btn" onClick={() => setFilter("all")}>
+                      {FILTER_LABEL[filter]} ✕
+                    </button>
+                  )}
+                  <button className="tta-btn" onClick={exportCSV} disabled={filtered.length === 0}>
+                    <Download size={14} /> Export CSV ({filtered.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="tta-table-wrap">
+                {filtered.length === 0 ? (
+                  <div className="tta-empty">Tidak ada tiket yang cocok dengan filter ini.</div>
+                ) : (
+                  <table className="tta-table">
+                    <thead>
+                      <tr>
+                        <th></th>
+                        <th>Tiket</th>
+                        <th>Kota</th>
+                        <th>Alarm Start</th>
+                        <th>TT Release (CIR)</th>
+                        <th>Status</th>
+                        <th>Selisih</th>
+                        <th>Material</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pageRows.map((r, i) => {
+                        const meta = STATUS_META[r.status];
+                        const Icon = meta.icon;
+                        const isOpen = expanded === r.rowNum;
+                        return (
+                          <React.Fragment key={r.rowNum}>
+                            <tr onClick={() => setExpanded(isOpen ? null : r.rowNum)}>
+                              <td style={{ width: 20, color: "var(--mute)" }}>
+                                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                              </td>
+                              <td className="tta-mono">{r.ticket || `#${r.rowNum}`}</td>
+                              <td>{r.city || "—"}</td>
+                              <td className="tta-mono">{fmtDate(r.alarmDate)}</td>
+                              <td className="tta-mono">
+                                {r.status === "date_mismatch"
+                                  ? `${r.extractedDate} ${r.extractedTime}`
+                                  : r.extractedTime || "—"}
+                              </td>
+                              <td>
+                                <span className="tta-badge" style={{ background: `${meta.color}22`, color: meta.color }}>
+                                  <Icon size={11} /> {meta.label}
+                                </span>
+                              </td>
+                              <td className="tta-offset">{r.offset ? `${r.offset} menit` : "—"}</td>
+                              <td className="tta-material-cell">
+                                {r.materialLines && r.materialLines.length > 0 ? (
+                                  <>
+                                    {r.materialLines.slice(0, 2).map((it, idx) => (
+                                      <span key={idx}>
+                                        {it.name}
+                                        {it.note ? "" : ` (${fmtQty(it.qty)}${it.satuan ? ` ${it.satuan}` : ""})`}
+                                        {idx < Math.min(1, r.materialLines.length - 1) ? ", " : ""}
+                                      </span>
+                                    ))}
+                                    {r.materialLines.length > 2 ? ` +${r.materialLines.length - 2} lainnya` : ""}
+                                  </>
+                                ) : (
+                                  <span style={{ color: "var(--mute)" }}>—</span>
+                                )}
+                              </td>
+                            </tr>
+                            {isOpen && (
+                              <tr className="tta-detail-row">
+                                <td colSpan={8}>
+                                  <div className="tta-detail-line">
+                                    <strong>Baris {r.rowNum}</strong> — Alarm: <span className="tta-mono">{fmtDate(r.alarmDate)}</span>
+                                  </div>
+                                  {r.raw ? (
+                                    <div className="tta-detail-raw">{r.raw}</div>
+                                  ) : (
+                                    <div className="tta-detail-raw" style={{ color: "var(--mute)" }}>
+                                      Tidak ditemukan baris "TT Release" di kolom Reporting untuk tiket ini.
+                                    </div>
+                                  )}
+                                  <div className="tta-detail-line" style={{ marginTop: 10 }}>
+                                    <strong>Material tiket ini</strong>
+                                    {hasMaterialSheet && r.materialLines && r.materialLines.length > 0 && (
+                                      <> — Total: <strong>{fmtRupiah(r.materialLines.reduce((s, it) => s + (it.subtotal || 0), 0))}</strong></>
+                                    )}
+                                  </div>
+                                  {r.materialLines && r.materialLines.length > 0 ? (
+                                    <div className="tta-detail-materials">
+                                      {r.materialLines.map((it, idx) => (
+                                        <span className="tta-material-chip" key={idx}>
+                                          {it.name}: <strong>{it.note || `${fmtQty(it.qty)}${it.satuan ? ` ${it.satuan}` : ""}`}</strong>
+                                          {hasMaterialSheet && it.subtotal > 0 ? ` (${fmtRupiah(it.subtotal)})` : ""}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="tta-detail-raw" style={{ color: "var(--mute)" }}>
+                                      {hasMaterialSheet
+                                        ? "Tidak ada baris material tercatat untuk tiket ini di sheet Material_Usage."
+                                        : "Tidak ada material yang terbaca dari teks Reporting tiket ini."}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              <div className="tta-pagination">
+                <div>Halaman {page + 1} dari {pageCount} · menampilkan {pageRows.length} dari {filtered.length}</div>
+                <div className="tta-page-btns">
+                  <button className="tta-page-btn" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>‹</button>
+                  <button className="tta-page-btn" disabled={page >= pageCount - 1} onClick={() => setPage((p) => p + 1)}>›</button>
+                </div>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+
+
+</script>
+</body>
+</html>
